@@ -7,6 +7,8 @@
 
 import assert from 'node:assert/strict'
 
+let nullRoute = false
+const pickers = []
 const effects = []
 const required = []
 
@@ -15,7 +17,10 @@ const ReactShim = {
     const merged = Object.assign({}, props || {})
     const children2 = children.flat(Infinity)
     if (children2.length > 0) merged.children = children2
-    if (typeof type === 'function') return type(merged)
+    if (typeof type === 'function') {
+      if (type.name === 'Picker') pickers.push(merged)
+      return type(merged)
+    }
     return { type, props: merged, children: children2 }
   },
   useSyncExternalStore(_subscribe, getSnapshot) {
@@ -96,7 +101,7 @@ const mockCtx = {
               approvalPolicy: 'ask',
               config: { reviewer: { provider: null, model: null, reasoningEffort: null }, onDenied: 'ask' },
               presetId: null,
-              sessionRoute: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
+              sessionRoute: nullRoute ? null : { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
               presets: [
                 {
                   id: 'builtin:follow-ask',
@@ -120,7 +125,7 @@ const mockCtx = {
               approvalPolicy: 'ask',
               config: args.config,
               presetId: args.presetId,
-              sessionRoute: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
+              sessionRoute: nullRoute ? null : { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
               presets: [],
             },
           })
@@ -281,6 +286,32 @@ const savedChip = chipRegistration.registration.render({
 })
 assert.ok(findByText(savedChip, '直接拒绝') !== null, 'the control shows the saved policy')
 
+// New sessions can configure a reviewer before their first message.
+nullRoute = true
+savedChip.props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+const render = () => { pickers.length = 0; return overlayRegistration.registration.render({ t: bridge }) }
+let fresh = render()
+findByText(fresh, '指定模型', 'button').props.onClick()
+fresh = render()
+assert.ok(findByText(fresh, '选择提供方'))
+const savesBefore = rpcCalls.filter(c => c.endpoint === 'betterApprove/save').length
+findByExactButtonText(fresh, '保存').props.onClick()
+assert.equal(rpcCalls.filter(c => c.endpoint === 'betterApprove/save').length, savesBefore, 'empty custom selection must not save as follow')
+assert.ok(findByText(render(), bridge('error.modelRequired')))
+pickers.find(p => p.label === bridge('provider.label')).onChange('deepseek')
+render()
+pickers.find(p => p.label === bridge('provider.label')).onChange('')
+assert.ok(findByText(render(), '选择提供方'), 'clearing provider keeps custom mode')
+pickers.find(p => p.label === bridge('provider.label')).onChange('deepseek')
+render()
+pickers.find(p => p.label === bridge('model.label')).onChange('deepseek-flash')
+render()
+assert.equal(pickers.find(p => p.label === bridge('effort.label')).disabled, false)
+pickers.find(p => p.label === bridge('effort.label')).onChange('high')
+findByExactButtonText(render(), '保存').props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+assert.deepEqual(rpcCalls.filter(c => c.endpoint === 'betterApprove/save').at(-1).args.args.config.reviewer, { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' })
 console.log('client-smoke.mjs: ok')
 
 /** Depth-first walk over the element shim tree. */
