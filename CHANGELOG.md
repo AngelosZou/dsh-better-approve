@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.2] — 2026-11-17
+
+### Changed
+- Simplify review setting panel.
+
 ## [0.1.1] — 2026-11-16
 
 ### Changed

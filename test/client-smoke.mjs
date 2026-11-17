@@ -243,9 +243,15 @@ const footer = dialog.children[2]
 assert.equal(footer.props.className, 'dba-footer')
 
 // Every settings section is present in the rendered tree.
-for (const text of ['审查模型', '未通过时', '预设', '跟随当前会话模型', '交由我手动确认']) {
+for (const text of ['审查模型', '未通过时', '预设', '跟随当前会话模型', '用户二次确认']) {
   assert.ok(findByText(opened, text) !== null, `the dialog shows "${text}"`)
 }
+
+for (const text of ['以下设置仅对当前会话生效', '默认跟随当前会话的模型', '只在审查模型支持时传入', '审查拒绝或审查失败时如何处理', '预设保存在本机', '使用当前会话正在使用的模型与提供方']) {
+  assert.equal(findByText(opened, text), null, 'redundant helper copy is absent: ' + text)
+}
+assert.ok(findByText(opened, '暂停会话，等待用户确认'))
+assert.ok(findByText(opened, '自动拒绝并返回审查的输出给请求者'))
 
 // The explicit-model branch renders the provider/model pickers; following the
 // Session model restores the note.
@@ -263,7 +269,7 @@ const followed = overlayRegistration.registration.render({ t: bridge })
 assert.ok(findByText(followed, '当前会话模型') !== null, 'the follow-session note renders')
 
 // Switch the denied-call policy and save; the dialog closes on success.
-const denyOption = findByText(followed, '直接拒绝并返回审查结果', 'button')
+const denyOption = findByText(followed, '直接拒绝', 'button')
 assert.ok(denyOption !== null, 'the reject policy option is rendered')
 denyOption.props.onClick()
 const edited = overlayRegistration.registration.render({ t: bridge })
