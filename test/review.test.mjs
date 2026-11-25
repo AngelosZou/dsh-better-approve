@@ -163,7 +163,11 @@ function makeSession() {
 }
 
 const session = makeSession()
-const agent = { session }
+const injected = []
+const agent = {
+  session,
+  inject(message) { injected.push(message) },
+}
 const exec = {
   name: 'write',
   arguments: { path: 'a.txt' },
@@ -210,8 +214,8 @@ function makeHarness() {
       if (typeof dispose === 'function') effects.push(dispose)
       return () => {}
     },
-    on(event, listener) {
-      listeners.push({ event, listener })
+    on(event, listener, options) {
+      listeners.push({ event, listener, options })
       return () => {}
     },
     inject(names, callback) {
@@ -221,11 +225,13 @@ function makeHarness() {
   }
   applyHost(ctx, { home: join(root, 'harness') })
   const gate = listeners.find(entry => entry.event === 'tools/pre-execute').listener
+  const approval = listeners.find(entry => entry.event === 'approval/request')
   return {
     ctx,
     provided,
     captured,
     gate,
+    approval,
     setPreset(value) { currentPreset = value },
     setApproval(value) { approvalPolicy = value },
     setStream(factory) { streamFactory = factory },
@@ -359,6 +365,107 @@ const reset = await api.reset('s-1')
 assert.equal(reset.presetId, null)
 assert.equal(reset.config.onDenied, 'ask')
 assert.deepEqual(reset.config, emptyConfig())
+
+assert.ok(harness.approval, 'the approval annotation wrapper registered')
+assert.deepEqual(harness.approval.options, { prepend: true })
+
+async function answerApproval(options) {
+  injected.length = 0
+  const result = await harness.approval.listener({
+    agent,
+    toolName: options.toolName || 'write',
+    callId: options.callId || 'call-1',
+    ...options.reason === undefined ? {} : { reason: options.reason },
+  }, async () => options.outcome)
+  return {
+    result,
+    messages: injected.map(message => ({
+      role: message.role,
+      source: message.source,
+      text: message.content[0].text,
+    })),
+  }
+}
+
+assert.deepEqual(await api.annotateApproval('s-1', 'call-1', 'write', '', '   '), { stored: false })
+let approvalAnswer = await answerApproval({ outcome: 'allowed-once' })
+assert.equal(approvalAnswer.result, 'allowed-once')
+assert.equal(approvalAnswer.messages.length, 0, 'a blank annotation changes nothing')
+
+assert.deepEqual(
+  await api.annotateApproval('s-1', 'call-1', 'write', '', '  keep the scope tight  '),
+  { stored: true },
+)
+approvalAnswer = await answerApproval({ outcome: 'allowed-once' })
+assert.equal(approvalAnswer.result, 'allowed-once')
+assert.equal(approvalAnswer.messages.length, 1)
+assert.equal(approvalAnswer.messages[0].role, 'user')
+assert.deepEqual(approvalAnswer.messages[0].source, { kind: 'user-approval' })
+assert.equal(
+  approvalAnswer.messages[0].text,
+  '请求已放行，用户对请求做出的批注：keep the scope tight',
+)
+approvalAnswer = await answerApproval({ outcome: 'allowed-once' })
+assert.equal(approvalAnswer.messages.length, 0, 'a consumed annotation never repeats')
+
+await api.annotateApproval('s-1', 'call-2', 'write', 'needs review', 'use the other path')
+approvalAnswer = await answerApproval({ callId: 'call-2', reason: 'needs review', outcome: 'rejected' })
+assert.equal(approvalAnswer.result, 'rejected')
+assert.equal(
+  approvalAnswer.messages[0].text,
+  '请求被拒绝，用户对请求做出的批注：use the other path',
+)
+
+await api.annotateApproval('s-1', 'call-3', 'write', '', 'ignored')
+approvalAnswer = await answerApproval({ callId: 'call-3', outcome: 'cancelled' })
+assert.equal(approvalAnswer.result, 'cancelled')
+assert.equal(approvalAnswer.messages.length, 0, 'a withdrawn request never delivers an annotation')
+approvalAnswer = await answerApproval({ callId: 'call-3', outcome: 'allowed-once' })
+assert.equal(approvalAnswer.messages.length, 0, 'a withdrawn request discards its annotation')
+
+await api.annotateApproval('s-1', 'call-4', 'write', '', 'targeted')
+approvalAnswer = await answerApproval({ callId: 'call-5', outcome: 'allowed-once' })
+assert.equal(approvalAnswer.messages.length, 0, 'an annotation never crosses tool calls')
+approvalAnswer = await answerApproval({ callId: 'call-4', outcome: 'allowed-once' })
+assert.match(approvalAnswer.messages[0].text, /targeted$/)
+
+await api.annotateApproval('s-1', '', 'echo', '', 'no call id')
+injected.length = 0
+let noCallIdOutcome = await harness.approval.listener(
+  { agent, toolName: 'echo' },
+  async () => 'allowed-once',
+)
+assert.equal(noCallIdOutcome, 'allowed-once')
+assert.equal(injected.length, 1, 'a call-less approval still matches its annotation')
+assert.match(injected[0].content[0].text, /no call id$/)
+
+await api.annotateApproval('s-1', 'call-6', 'write', '', 'discarded on transport failure')
+await assert.rejects(
+  () => harness.approval.listener(
+    { agent, toolName: 'write', callId: 'call-6' },
+    async () => { throw new Error('transport died') },
+  ),
+  /transport died/,
+)
+approvalAnswer = await answerApproval({ callId: 'call-6', outcome: 'allowed-once' })
+assert.equal(approvalAnswer.messages.length, 0, 'a failed answer discards its annotation')
+
+await assert.rejects(
+  () => api.annotateApproval('s-1', 'call-7', 'write', '', 'x'.repeat(4001)),
+  /cannot exceed 4000 characters/,
+)
+await assert.rejects(
+  () => api.annotateApproval('s-1', 'call-7', 'write', '', 42),
+  /must be text/,
+)
+await assert.rejects(
+  () => api.annotateApproval('s-1', 'call-7', '', '', 'hello'),
+  /needs its tool name/,
+)
+await assert.rejects(
+  () => api.annotateApproval('missing-session', 'call-7', 'write', '', 'hello'),
+  /Session is not live/,
+)
 
 // ------------------------------------------------------------ pure helpers
 assert.equal(deniedDecision({ name: 'x' }, { risk: 'high', decision: 'deny' }).kind, 'deny')

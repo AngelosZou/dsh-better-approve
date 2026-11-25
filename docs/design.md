@@ -26,9 +26,37 @@ configurable route, request fix, policy split, storage, and UI are new here.
 | --- | --- |
 | `lib/review.js` | Safety protocol, Session-history reconstruction, reviewer request, decision helpers |
 | `lib/settings.js` | Durable per-Session config and presets |
-| `lib/index.js` | Plugin wiring, `auto` preset registration, pre-execute gate, Remote API |
-| `lib/client.js` | Composer control and native-style settings dialog |
+| `lib/index.js` | Plugin wiring, `auto` preset registration, pre-execute gate, approval annotation wrapper, Remote API |
+| `lib/client.js` | Composer control, native-style settings dialog, approval annotation takeover |
 | `cordis.patch.yml` | Disables `auto-review`, inserts `better-approve` |
+
+## Approval annotations
+
+The plugin composes one extra listener on the `approval/request` waterfall with
+`prepend: true`. It is a pass-through: it awaits `next()` and returns that
+outcome unchanged, so approval behavior and answerer precedence stay native.
+
+The Client registers a `conversation.composer` chain entry at a lower priority
+than the shipped approval panel. Its selector claims only the shipped
+`PendingApproval` carrier (the `kind: 'approval'` interaction), so question,
+plan-review, and background interactions keep their own composers. The entry
+re-renders the shipped `conversation.approval.card` factory unchanged and adds
+one full-width, auto-growing annotation box below it; the shipped card remains
+the only place the decision is made.
+
+When the user fills the box, the Client first calls
+`betterApprove/annotateApproval` with the Session, tool call, tool name, and the
+asker's reason. The Host stores the text under that correlation key (5 minute
+TTL, 100 entries, 4000 characters) and then the Client answers the native
+`PendingApproval`. When the waterfall settles, the Host takes the annotation,
+injects one `user-approval` message carrying the decision notice and the user's
+text into the requesting Agent, and returns the native outcome unchanged. An
+empty box never calls the Remote API, never stores anything, and yields
+byte-for-byte native behavior. A withdrawn request discards its annotation, and
+an annotation is consumed by exactly one request.
+
+Requests the reviewer decides on its own never create an `approval/request`, so
+they never show a prompt and never carry an annotation.
 
 ## Review flow
 
@@ -123,6 +151,7 @@ Hand-written `src-json` Typert descriptors expose one service, `betterApprove`:
 | `betterApprove/deletePreset` | `presetId` | refreshed preset list |
 | `betterApprove/applyPreset` | `sessionId`, `presetId` | refreshed status |
 | `betterApprove/reset` | `sessionId` | refreshed status |
+| `betterApprove/annotateApproval` | `sessionId`, `callId`, `toolName`, `reason`, `annotation` | `{ stored }` |
 
 `save` and `savePreset` validate an explicit reviewer route with
 `ctx.llm.resolveModelInfo`, including the requested reasoning effort. A stale or
@@ -133,6 +162,9 @@ review.
 
 - `conversation.input.left` — compact control, rendered only while the Session's
   `permissions` projection reports `auto`.
+- `conversation.composer` — negative-priority chain entry that reuses the
+  shipped approval card and adds the annotation box; it declines every
+  non-approval interaction.
 - `shell.overlay` — one dialog, portaled to `document.body`, closed by Escape,
   mask click, Cancel, or a successful save.
 

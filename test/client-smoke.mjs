@@ -202,6 +202,52 @@ assert.ok(overlayRegistration, 'the dialog registered')
 assert.equal(chipRegistration.registration.options.id, 'better-approve')
 assert.equal(chipRegistration.registration.options.locale, 'better-approve')
 
+const composerRegistration = registrations.find(entry => entry.key === 'conversation.composer')
+assert.ok(composerRegistration, 'the approval annotation takeover registered')
+assert.equal(composerRegistration.registration.options.priority, -1)
+const approvalPending = {
+  kind: 'approval',
+  key: 'approval:1',
+  sessionId: 's-1',
+  toolName: 'bash',
+  callId: 'call-1',
+  reason: 'sandbox escalation',
+  answerable: true,
+  answer(outcome) { approvalPending.answered = outcome; return Promise.resolve() },
+}
+assert.equal(
+  composerRegistration.registration.options.select({ pendingInteraction: approvalPending }),
+  approvalPending,
+)
+assert.equal(
+  composerRegistration.registration.options.select({ pendingInteraction: { kind: 'question' } }),
+  null,
+  'non-approval interactions stay with their own composer',
+)
+let factoryInput = null
+const approvalRender = composerRegistration.registration.render({
+  matched: approvalPending,
+  t: bridge,
+  resolveReason: reason => reason.zh,
+  sessionId: 's-1',
+  renderFactorySlot(name, input) {
+    assert.equal(name, 'conversation.approval.card')
+    factoryInput = input
+    return { type: 'div', props: { className: 'native-approval-card' }, children: [] }
+  },
+})
+assert.ok(factoryInput !== null, 'the native card is reused unchanged')
+assert.equal(factoryInput.title, 'sandbox escalation')
+assert.equal(factoryInput.requestKey, 'approval:1')
+assert.equal(factoryInput.callId, 'call-1')
+assert.equal(factoryInput.canAnswer(), true)
+const noteField = findByClass(approvalRender, 'dba-approval-note-input')
+assert.ok(noteField !== null, 'the annotation box renders')
+assert.equal(noteField.type, 'textarea')
+assert.equal(noteField.props.placeholder, '批注（可选）')
+await factoryInput.onAllow()
+assert.equal(approvalPending.answered, 'allowed-once', 'an empty annotation answers exactly as before')
+
 // The control vanishes unless the Session preset is `auto`.
 const hidden = chipRegistration.registration.render({
   sessionId: 's-1',
@@ -334,6 +380,15 @@ function textOf(node) {
   if (Array.isArray(node)) return node.map(textOf).join('')
   if (typeof node === 'object') return textOf(node.children || [])
   return ''
+}
+
+function findByClass(node, className) {
+  let found = null
+  walk(node, (candidate) => {
+    if (found !== null) return
+    if (candidate.props && candidate.props.className === className) found = candidate
+  })
+  return found
 }
 
 function findByText(node, text, tag) {

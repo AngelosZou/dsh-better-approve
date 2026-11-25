@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.3] — 2026-11-25
+
+### Added
+- Add an annotation box to every user-facing approval prompt.
+
 ## [0.1.2] — 2026-11-17
 
 ### Changed

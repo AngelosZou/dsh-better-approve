@@ -1,7 +1,7 @@
 {
   "name": "dsh-better-approve",
-  "version": "0.1.2",
-  "description": "DeepSeek Harness plugin: an enhanced Auto review (Approve for me) gate with a selectable reviewer model and reasoning effort, a configurable denied-call policy, session-bound settings, reusable presets, and a native-style configuration surface.",
+  "version": "0.1.3",
+  "description": "DeepSeek Harness plugin: an enhanced Auto review (Approve for me) gate with a selectable reviewer model and reasoning effort, a configurable denied-call policy, session-bound settings, reusable presets, and an annotation box on every user approval prompt.",
   "keywords": [
     "dsh-plugin",
     "dsh",

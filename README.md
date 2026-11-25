@@ -18,7 +18,8 @@ problems that can occur in native Auto review.
 ## Features
 
 The plugin adds a new review settings panel once DSH's Auto review permission
-mode is enabled. It includes:
+mode is enabled, and an optional annotation box on every approval prompt. Its
+features include:
 
 - **Custom reviewer model**: choose the provider, model, and reasoning effort
   used for review. The options come from the models already configured in DSH.
@@ -27,6 +28,9 @@ mode is enabled. It includes:
   the Session; without human intervention, this blocks long-running agent
   tasks. The plugin offers an automatic rejection option that returns the
   review result to the requester as a denial, so the Session is not blocked.
+- **Approval annotations**: every approval prompt shown to the user gains an
+  optional annotation box, so the user can pass extra information to the Agent
+  when allowing or rejecting an escalation.
 - **Reusable presets**: save the current settings as a preset and apply them to
   other Sessions in one click.
 - **Fix for native reviewer failures**: review requests no longer send
