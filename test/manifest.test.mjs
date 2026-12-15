@@ -37,7 +37,7 @@ assert.equal(pkg.bugs.url, `${REPO}/issues`)
 
 // ------------------------------------------------------------- runtime
 assert.equal(pkg.engines.node, '^22.19.0 || >=24.0.0', 'the Node floor matches DSH')
-assert.equal(pkg.engines.dsh, '>=0.2.1-rc.2 <0.3.0', 'the DSH compatibility range is declared')
+assert.equal(pkg.engines.dsh, '>=0.2.1-rc.2 <0.4.0', 'the DSH compatibility range is declared')
 assert.equal(pkg.main, 'lib/index.js')
 assert.deepEqual(pkg.exports['.'], { default: './lib/index.js' })
 assert.deepEqual(pkg.exports['./client'], { default: './lib/client.js' })

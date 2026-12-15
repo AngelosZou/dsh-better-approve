@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/dsh-better-approve.svg)](https://www.npmjs.com/package/dsh-better-approve)
 [![License: MIT](https://img.shields.io/github/license/AngelosZou/dsh-better-approve)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A522.19-339933?logo=node.js&logoColor=white)](package.json)
-[![DSH](https://img.shields.io/badge/DSH-0.2.1-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
 
 [English](README.md) | **简体中文**
 
@@ -18,11 +18,13 @@
 - **支持自动拒绝**：自定义审核未通过的表现。原生自动审核在审核未通过后会要求用户进行二次手动审核，这会暂停当前会话。如果没有人工介入，这会阻塞 Agent 进行的长任务。插件提供了一个自动拒绝的选项，可以使审核拒绝后自动将审核结果以未通过的形式返回请求者，避免阻塞会话。
 - **审批批注**：所有展示给用户的审批请求都会增加一个可选的批注输入框，用于在通过或拒绝升权请求时向Agent提供额外的信息。
 - **可复用预设**：把当前设置保存为预设，之后一键应用到其他会话。
+- **Computer Use 应用访问决策**：可选择 CUA 应用访问请求由用户确认，或交由审查模型决定。
+- **Computer Use 应用内动作审查**：选择全部放行应用内的 `cua` 操作或开启逐次自动审查。
 - **修复原生审查模型失败**：审查请求不再发送 `temperature`，解决原生自动审核在该类接口下发生错误的问题。
 
 ## 环境要求
 
-- DeepSeek Harness `>=0.2.1-rc.2 <0.3.0`
+- DeepSeek Harness `>=0.2.1-rc.2 <0.4.0`
 
 ## 安装
 
@@ -43,7 +45,8 @@ dsh plugin --profile web add dsh-better-approve
    - 跟随当前会话模型（默认）；
    - 或指定提供方、模型与思考强度。
 5. 选择“未通过时”的处理方式。
-6. 需要复用时点击“保存为预设”；之后其他会话可直接在“预设”下拉框中选择。
+6. 在“Computer Use”分区按需设置应用访问请求的决策者，以及是否逐次审查应用内动作。
+7. 需要复用时点击“保存为预设”；之后其他会话可直接在“预设”下拉框中选择。
 
 ## 安全性
 
@@ -51,6 +54,7 @@ dsh plugin --profile web add dsh-better-approve
 - 审查提示词与固定风险策略、风险分级（low / medium / high）与会话历史重建逻辑与原生实现一致。
 - 审查提示词包含重建的会话上下文与待执行调用，并发送给该会话配置的审查提供方（默认即会话自身路由）。**请勿选择你不愿分享该上下文的审查提供方**。
 - 与原生自动审查一样，本插件不提供文件沙箱；被允许的调用会以完全权限执行。**自动审查仍然有误判的风险**。
+- 启用 CUA 应用访问自动审查后，审查模型依据请求中提供的应用名称、问题与说明以及会话历史判断。
 
 ## 参与贡献
 

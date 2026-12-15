@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/dsh-better-approve.svg)](https://www.npmjs.com/package/dsh-better-approve)
 [![License: MIT](https://img.shields.io/github/license/AngelosZou/dsh-better-approve)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A522.19-339933?logo=node.js&logoColor=white)](package.json)
-[![DSH](https://img.shields.io/badge/DSH-0.2.1-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0-4D6BFE)](https://github.com/deepseek-ai/deepseek-harness)
 
 **English** | [简体中文](README.zh.md)
 
@@ -33,12 +33,16 @@ features include:
   when allowing or rejecting an escalation.
 - **Reusable presets**: save the current settings as a preset and apply them to
   other Sessions in one click.
+- **Computer Use application-access decision**: choose whether CUA application
+  access requests are confirmed by the user or decided by the reviewer
+  model.
+- **Computer Use per-action review**: choose allow all `cua` actions inside an application or per-action review.
 - **Fix for native reviewer failures**: review requests no longer send
   `temperature`, which fixes the errors native Auto review hits on those APIs.
 
 ## Requirements
 
-- DeepSeek Harness `>=0.2.1-rc.2 <0.3.0`
+- DeepSeek Harness `>=0.2.1-rc.2 <0.4.0`
 
 ## Installation
 
@@ -62,7 +66,9 @@ install it.
    - follow the current Session model (default), or
    - specify a provider, model, and reasoning effort.
 5. Choose what happens when a review does not pass.
-6. To reuse the settings, click Save as preset; other Sessions can then select
+6. In the Computer Use section, choose who decides CUA application-access
+   requests and whether actions inside an application are reviewed per call.
+7. To reuse the settings, click Save as preset; other Sessions can then select
    it from the Presets dropdown.
 
 ## Security
@@ -78,6 +84,8 @@ install it.
   would not share that context with.**
 - Like native Auto review, this plugin provides no file sandbox; allowed calls
   execute with full permissions. **Auto review can still misjudge.**
+- With CUA application-access auto review enabled, the reviewer decides from
+  the application name, question, detail, and Session history in the request.
 
 ## Contributing
 

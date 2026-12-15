@@ -99,7 +99,7 @@ const mockCtx = {
               preset: 'auto',
               active: true,
               approvalPolicy: 'ask',
-              config: { reviewer: { provider: null, model: null, reasoningEffort: null }, onDenied: 'ask' },
+              config: { reviewer: { provider: null, model: null, reasoningEffort: null }, onDenied: 'ask', cua: { appAccess: 'user', actionReview: 'off' } },
               presetId: null,
               sessionRoute: nullRoute ? null : { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
               presets: [
@@ -109,7 +109,7 @@ const mockCtx = {
                   name: 'Follow session model · confirm',
                   nameKey: 'preset.builtin.followAsk.name',
                   descriptionKey: 'preset.builtin.followAsk.description',
-                  config: { reviewer: { provider: null, model: null, reasoningEffort: null }, onDenied: 'ask' },
+                  config: { reviewer: { provider: null, model: null, reasoningEffort: null }, onDenied: 'ask', cua: { appAccess: 'user', actionReview: 'off' } },
                 },
               ],
             },
@@ -289,7 +289,7 @@ const footer = dialog.children[2]
 assert.equal(footer.props.className, 'dba-footer')
 
 // Every settings section is present in the rendered tree.
-for (const text of ['审查模型', '未通过时', '预设', '跟随当前会话模型', '用户二次确认']) {
+for (const text of ['审查模型', '未通过时', 'Computer Use', '预设', '跟随当前会话模型', '用户二次确认', '始终用户决策', '自动审查', '全部放行', '逐次自动审查']) {
   assert.ok(findByText(opened, text) !== null, `the dialog shows "${text}"`)
 }
 
@@ -318,7 +318,16 @@ assert.ok(findByText(followed, '当前会话模型') !== null, 'the follow-sessi
 const denyOption = findByText(followed, '直接拒绝', 'button')
 assert.ok(denyOption !== null, 'the reject policy option is rendered')
 denyOption.props.onClick()
-const edited = overlayRegistration.registration.render({ t: bridge })
+let edited = overlayRegistration.registration.render({ t: bridge })
+const appAccessAuto = findByText(edited, '自动审查', 'button')
+assert.ok(appAccessAuto !== null, 'the CUA application-access option is rendered')
+appAccessAuto.props.onClick()
+edited = overlayRegistration.registration.render({ t: bridge })
+const actionReviewAuto = findByText(edited, '逐次自动审查', 'button')
+assert.ok(actionReviewAuto !== null, 'the native per-action review option is rendered')
+actionReviewAuto.props.onClick()
+edited = overlayRegistration.registration.render({ t: bridge })
+assert.ok(findByText(edited, bridge('cua.actionReview.warn')) !== null, 'the CUA per-action warning renders when enabled')
 const saveButton = findByExactButtonText(edited, '保存')
 assert.ok(saveButton !== null, 'the save button is rendered after editing')
 saveButton.props.onClick()
@@ -327,6 +336,7 @@ await new Promise(resolve => setTimeout(resolve, 0))
 const saveCall = rpcCalls.find(call => call.endpoint === 'betterApprove/save')
 assert.ok(saveCall !== undefined, 'save reached the Host')
 assert.equal(saveCall.args.args.config.onDenied, 'deny')
+assert.deepEqual(saveCall.args.args.config.cua, { appAccess: 'auto', actionReview: 'auto' })
 assert.equal(saveCall.args.args.sessionId, 's-1')
 assert.equal(overlayRegistration.registration.render({ t: bridge }), null, 'the dialog closes after saving')
 

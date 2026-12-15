@@ -28,7 +28,11 @@ try {
       reviewer: { provider: 'p', model: 'm', reasoningEffort: 'high' },
       onDenied: 'deny',
     }),
-    { reviewer: { provider: 'p', model: 'm', reasoningEffort: 'high' }, onDenied: 'deny' },
+    {
+      reviewer: { provider: 'p', model: 'm', reasoningEffort: 'high' },
+      onDenied: 'deny',
+      cua: { appAccess: 'user', actionReview: 'off' },
+    },
     'complete config round-trips',
   )
   assert.deepEqual(
@@ -37,12 +41,23 @@ try {
     'a half-specified explicit route falls back to follow-session',
   )
   assert.equal(normalizeConfig({ onDenied: 'sometimes' }).onDenied, POLICY_ASK, 'unknown policy falls back to ask')
+  assert.deepEqual(
+    normalizeConfig({ cua: { appAccess: 'auto', actionReview: 'auto' } }).cua,
+    { appAccess: 'auto', actionReview: 'auto' },
+    'CUA policies round-trip',
+  )
+  assert.deepEqual(
+    normalizeConfig({ cua: { appAccess: 'sometimes', actionReview: 'yes' } }).cua,
+    { appAccess: 'user', actionReview: 'off' },
+    'unknown CUA policies fall back to the safe defaults',
+  )
 
   // ------------------------------------------------------------- built-ins
   const builtins = builtinPresets()
   assert.equal(builtins.length, 2)
   assert.equal(builtins[0].config.onDenied, POLICY_ASK)
   assert.equal(builtins[1].config.onDenied, POLICY_DENY)
+  assert.ok(builtins.every(preset => preset.config.cua.appAccess === 'user' && preset.config.cua.actionReview === 'off'))
   assert.ok(builtins.every(preset => preset.builtIn === true && preset.id.startsWith('builtin:')))
   assert.deepEqual(builtinPresets(), builtins, 'built-ins are fresh, equal records')
 

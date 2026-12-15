@@ -11,6 +11,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import os from 'node:os'
 import {
+  CUA_ACCESS_POLICY,
   REVIEW_POLICY,
   askUserDecision,
   deniedDecision,
@@ -139,12 +140,16 @@ function makeSession() {
     step: 1,
     message: {
       role: 'assistant',
-      content: [{ type: 'tool-call', id: 'call-1', name: 'write', arguments: '{"path":"a.txt"}' }],
+      content: [
+        { type: 'tool-call', id: 'call-1', name: 'write', arguments: '{"path":"a.txt"}' },
+        { type: 'tool-call', id: 'call-cua', name: 'cua', arguments: '{"method":"listApps","params":{}}' },
+      ],
       source: { kind: 'model', provider: 'p', model: 'm' },
     },
     stream: [],
   })
   put(4, 'tool/call', { turn: 1, step: 1, callId: 'call-1', name: 'write', arguments: '{"path":"a.txt"}' })
+  put(5, 'tool/call', { turn: 1, step: 1, callId: 'call-cua', name: 'cua', arguments: '{"method":"listApps","params":{}}' })
   return {
     id: 's-1',
     header: { origin: undefined, parentSession: undefined },
@@ -157,6 +162,10 @@ function makeSession() {
         name: 'write',
         description: 'Write a file',
         parameters: { type: 'object', properties: { path: { type: 'string' } } },
+      }, {
+        name: 'cua',
+        description: 'Inspect or operate desktop applications',
+        parameters: { type: 'object', properties: { method: { type: 'string' }, params: { type: 'object' } } },
       }],
     }),
   }
@@ -173,6 +182,15 @@ const exec = {
   arguments: { path: 'a.txt' },
   rootCallId: 'call-1',
   callId: 'call-1',
+  parent: undefined,
+  agent,
+  signal: new AbortController().signal,
+}
+const cuaExec = {
+  name: 'cua',
+  arguments: { method: 'listApps', params: {} },
+  rootCallId: 'call-cua',
+  callId: 'call-cua',
   parent: undefined,
   agent,
   signal: new AbortController().signal,
@@ -226,12 +244,14 @@ function makeHarness() {
   applyHost(ctx, { home: join(root, 'harness') })
   const gate = listeners.find(entry => entry.event === 'tools/pre-execute').listener
   const approval = listeners.find(entry => entry.event === 'approval/request')
+  const userQuestions = listeners.find(entry => entry.event === 'user-questions/request')
   return {
     ctx,
     provided,
     captured,
     gate,
     approval,
+    userQuestions,
     setPreset(value) { currentPreset = value },
     setApproval(value) { approvalPolicy = value },
     setStream(factory) { streamFactory = factory },
@@ -342,6 +362,23 @@ harness.setPreset('auto')
 decision = await harness.gate({ ...exec, name: 'run_code', parent: undefined }, async () => ({ kind: 'allow' }))
 assert.equal(decision.kind, 'allow')
 assert.equal(harness.captured.length, before, 'the outer run_code transport is not reviewed')
+
+// Raw CUA actions are exempt by default; opting in restores native per-call review.
+await api.save('s-1', emptyConfig(), null)
+let cuaBefore = harness.captured.length
+decision = await harness.gate(cuaExec, async () => ({ kind: 'allow' }))
+assert.equal(decision.kind, 'allow')
+assert.equal(harness.captured.length, cuaBefore, 'raw cua actions are not reviewed by default')
+
+await api.save('s-1', {
+  ...emptyConfig(),
+  cua: { appAccess: 'auto', actionReview: 'auto' },
+}, null)
+harness.setStream(() => decisionStream('{"risk":"low","decision":"allow"}'))
+decision = await harness.gate(cuaExec, async () => ({ kind: 'allow' }))
+assert.equal(decision.kind, 'allow')
+assert.equal(harness.captured.length, cuaBefore + 1, 'opting in reviews each raw cua action')
+assert.equal(harness.captured.at(-1).system, REVIEW_POLICY)
 
 // Presets: create, list, apply to this Session.
 const presetResult = await api.savePreset({
@@ -466,6 +503,132 @@ await assert.rejects(
   () => api.annotateApproval('missing-session', 'call-7', 'write', '', 'hello'),
   /Session is not live/,
 )
+
+// ------------------------------------------ CUA application-access review
+assert.ok(harness.userQuestions, 'the CUA application-access gate registered')
+assert.deepEqual(harness.userQuestions.options, { prepend: true })
+
+function cuaAccessQuestion(id = 'cua-app-access') {
+  return {
+    id,
+    question: 'Allow computer use to launch if needed, read, capture, and control Calculator?',
+    detail: 'The session may read and operate the application.',
+    options: [
+      { label: 'Allow for this session' },
+      { label: 'Deny' },
+      { label: 'Always allow' },
+      { label: 'Always deny' },
+    ],
+    intent: {
+      kind: 'approval',
+      approve: 'Allow for this session',
+      reject: 'Deny',
+      remember: { approve: 'Always allow', reject: 'Always deny' },
+      subject: { name: 'Calculator' },
+    },
+  }
+}
+
+const humanDenied = { answers: [{ id: 'cua-app-access', selected: ['Deny'] }] }
+
+async function askCua(question, nextResult = humanDenied, preset = 'auto') {
+  harness.setPreset(preset)
+  let nextCalls = 0
+  const result = await harness.userQuestions.listener({
+    agent,
+    questions: [question],
+    signal: new AbortController().signal,
+  }, async () => {
+    nextCalls += 1
+    return nextResult
+  })
+  return { result, nextCalls }
+}
+
+// Default: the user decides; the configured reviewer is never consulted.
+await api.save('s-1', emptyConfig(), null)
+const userQuestionBefore = harness.captured.length
+let cuaAnswer = await askCua(cuaAccessQuestion())
+assert.deepEqual(cuaAnswer.result, humanDenied)
+assert.equal(cuaAnswer.nextCalls, 1, 'default CUA app access delegates to the human answerer')
+assert.equal(harness.captured.length, userQuestionBefore, 'default CUA app access never calls the reviewer')
+
+// Auto app-access review: allow grants only this Session, never "Always allow".
+await api.save('s-1', {
+  ...emptyConfig(),
+  cua: { appAccess: 'auto', actionReview: 'off' },
+}, null)
+harness.setStream(() => decisionStream('{"risk":"low","decision":"allow"}'))
+cuaAnswer = await askCua(cuaAccessQuestion())
+assert.deepEqual(cuaAnswer.result, {
+  answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }],
+})
+assert.equal(cuaAnswer.nextCalls, 0, 'an automatic allow answers without asking the human')
+const accessRequest = harness.captured.at(-1)
+assert.equal(accessRequest.system, CUA_ACCESS_POLICY)
+assert.match(accessRequest.messages[0].content[0].text, /"application": "Calculator"/)
+assert.match(accessRequest.messages[0].content[0].text, /"scope": "session"/)
+
+// Reviewer denial under the deny policy becomes CUA's own reject answer.
+await api.save('s-1', {
+  ...emptyConfig(),
+  onDenied: 'deny',
+  cua: { appAccess: 'auto', actionReview: 'off' },
+}, null)
+harness.setStream(() => decisionStream('{"risk":"medium","decision":"deny","reason":"the user did not ask for this app"}'))
+cuaAnswer = await askCua(cuaAccessQuestion())
+assert.deepEqual(cuaAnswer.result, { answers: [{ id: 'cua-app-access', selected: ['Deny'] }] })
+assert.equal(cuaAnswer.nextCalls, 0, 'a finalized denial never falls back to the human')
+
+// Reviewer denial under the ask policy hands the original question to the user.
+await api.save('s-1', {
+  ...emptyConfig(),
+  cua: { appAccess: 'auto', actionReview: 'off' },
+}, null)
+harness.setStream(() => decisionStream('{"risk":"medium","decision":"deny"}'))
+cuaAnswer = await askCua(cuaAccessQuestion())
+assert.deepEqual(cuaAnswer.result, humanDenied)
+assert.equal(cuaAnswer.nextCalls, 1, 'onDenied=ask delegates to the human answerer')
+
+// Reviewer failure follows the same onDenied policy.
+await api.save('s-1', {
+  ...emptyConfig(),
+  onDenied: 'deny',
+  cua: { appAccess: 'auto', actionReview: 'off' },
+}, null)
+harness.setStream(() => failingStream('INVALID_REQUEST', 'boom'))
+cuaAnswer = await askCua(cuaAccessQuestion())
+assert.deepEqual(cuaAnswer.result, { answers: [{ id: 'cua-app-access', selected: ['Deny'] }] })
+assert.equal(cuaAnswer.nextCalls, 0)
+
+await api.save('s-1', {
+  ...emptyConfig(),
+  cua: { appAccess: 'auto', actionReview: 'off' },
+}, null)
+harness.setStream(() => failingStream('INVALID_REQUEST', 'boom'))
+cuaAnswer = await askCua(cuaAccessQuestion())
+assert.deepEqual(cuaAnswer.result, humanDenied)
+assert.equal(cuaAnswer.nextCalls, 1)
+
+// Only `cua-app-access` is intercepted: ordinary questions and system input
+// stay on their native answerers even when CUA app access is auto-reviewed.
+harness.setStream(() => decisionStream('{"risk":"low","decision":"allow"}'))
+const reviewerCallsBefore = harness.captured.length
+cuaAnswer = await askCua(cuaAccessQuestion('cua-system-input'))
+assert.equal(cuaAnswer.nextCalls, 1, 'cua-system-input is not intercepted')
+assert.equal(harness.captured.length, reviewerCallsBefore)
+
+cuaAnswer = await askCua({
+  id: 'ask_user_question',
+  question: 'Which environment?',
+  options: [{ label: 'Staging' }, { label: 'Production' }],
+})
+assert.equal(cuaAnswer.nextCalls, 1, 'ordinary questions are not intercepted')
+assert.equal(harness.captured.length, reviewerCallsBefore)
+
+cuaAnswer = await askCua(cuaAccessQuestion(), humanDenied, 'workspace-write')
+assert.equal(cuaAnswer.nextCalls, 1, 'CUA app-access review only applies under the auto preset')
+assert.equal(harness.captured.length, reviewerCallsBefore)
 
 // ------------------------------------------------------------ pure helpers
 assert.equal(deniedDecision({ name: 'x' }, { risk: 'high', decision: 'deny' }).kind, 'deny')

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0] — 2026-12-14
+
+### Added
+- Add Computer Use settings.
+
+### Changed
+- DSH compatibility now includes 0.3.x.
+
 ## [0.1.3] — 2026-11-25
 
 ### Added

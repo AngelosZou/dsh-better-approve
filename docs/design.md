@@ -58,6 +58,36 @@ an annotation is consumed by exactly one request.
 Requests the reviewer decides on its own never create an `approval/request`, so
 they never show a prompt and never carry an annotation.
 
+## Computer Use policies
+
+DSH 0.3 adds Computer Use (CUA). CUA distinguishes two layers that this plugin
+treats independently:
+
+1. **Application access** — a human `cua-app-access` question asked through
+   `ctx.userQuestions.ask` (`user-questions/request`), not through
+   `approval/request`. The plugin's `cua.appAccess` setting defaults to `user`,
+   which leaves the question untouched. With `auto`, the plugin's prepended
+   `user-questions/request` listener runs the configured reviewer on a frozen
+   snapshot of the Session history plus the requested application and question
+   text. An `allow` answers with the question's session-scoped approve label
+   and never selects `Always allow` / `Always deny`. A denial or reviewer
+   failure follows the Session's `onDenied` policy: `deny` returns the
+   question's reject label, while `ask` delegates the original question to the
+   native human answerer. The gate is active only while the Session preset is
+   `auto`.
+
+2. **Raw CUA actions** — the `cua` tool calls themselves. The plugin default
+   `cua.actionReview: 'off'` skips the `tools/pre-execute` reviewer for `cua`,
+   leaving CUA's own application grant and live permission checks in charge.
+   Setting it to `auto` restores the native per-call review of every `cua`
+   action, with the same cost and context limits as native Auto review.
+
+Only the fixed `cua-app-access` approval question is intercepted. Ordinary
+questions, plan review, and CUA's separate `cua-system-input` question always
+delegate to their native answerers. Persisted CUA grants ("Always allow") and
+the CUA permission page (`revoke`, `retryApproval`, OS permissions) are
+unaffected. Both CUA settings are included in presets and stored per Session.
+
 ## Review flow
 
 For each native or PTC inner tool call:
@@ -104,7 +134,8 @@ the UI.
     "<sessionId>": {
       "config": {
         "reviewer": { "provider": null, "model": null, "reasoningEffort": null },
-        "onDenied": "ask" // or "deny"
+        "onDenied": "ask", // or "deny"
+        "cua": { "appAccess": "user", "actionReview": "off" } // each may be "auto"
       },
       "presetId": null,
       "updatedAt": 1793000000000
@@ -116,7 +147,7 @@ the UI.
       "builtIn": false,
       "name": "Fast review",
       "description": "",
-      "config": { "reviewer": { "provider": "openai", "model": "gpt-5.2", "reasoningEffort": "medium" }, "onDenied": "deny" },
+      "config": { "reviewer": { "provider": "openai", "model": "gpt-5.2", "reasoningEffort": "medium" }, "onDenied": "deny", "cua": { "appAccess": "user", "actionReview": "off" } },
       "createdAt": 1793000000000,
       "updatedAt": 1793000000000
     }
