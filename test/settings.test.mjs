@@ -31,10 +31,20 @@ try {
     {
       reviewer: { provider: 'p', model: 'm', reasoningEffort: 'high' },
       onDenied: 'deny',
+      optimizeReviewRequest: true,
       cua: { appAccess: 'user', actionReview: 'off' },
     },
-    'complete config round-trips',
+    'legacy config defaults to optimized requests without changing the route or policy',
   )
+  assert.deepEqual(
+    normalizeConfig({ optimizeReviewRequest: false }),
+    { ...emptyConfig(), optimizeReviewRequest: false },
+    'disabling optimization leaves the reviewer, denial policy, and CUA defaults unchanged',
+  )
+  assert.equal(isDefaultConfig(normalizeConfig({ optimizeReviewRequest: false })), false)
+  for (const value of [true, null, 0, 'false']) {
+    assert.equal(normalizeConfig({ optimizeReviewRequest: value }).optimizeReviewRequest, true)
+  }
   assert.deepEqual(
     normalizeConfig({ reviewer: { provider: 'p', model: null } }).reviewer,
     { provider: null, model: null, reasoningEffort: null },
@@ -57,6 +67,7 @@ try {
   assert.equal(builtins.length, 2)
   assert.equal(builtins[0].config.onDenied, POLICY_ASK)
   assert.equal(builtins[1].config.onDenied, POLICY_DENY)
+  assert.ok(builtins.every(preset => preset.config.optimizeReviewRequest === true))
   assert.ok(builtins.every(preset => preset.config.cua.appAccess === 'user' && preset.config.cua.actionReview === 'off'))
   assert.ok(builtins.every(preset => preset.builtIn === true && preset.id.startsWith('builtin:')))
   assert.deepEqual(builtinPresets(), builtins, 'built-ins are fresh, equal records')
@@ -67,7 +78,7 @@ try {
   assert.equal(await store.getSession('s-1'), null, 'a fresh store has no session record')
 
   const saved = await store.setSession('s-1', {
-    config: { reviewer: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' }, onDenied: 'deny' },
+    config: { reviewer: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' }, onDenied: 'deny', optimizeReviewRequest: false },
     presetId: 'builtin:follow-deny',
   })
   assert.equal(saved.config.reviewer.provider, 'deepseek')
@@ -84,6 +95,7 @@ try {
   const onDisk = JSON.parse(await readFile(store.filePath, 'utf8'))
   assert.equal(onDisk.version, 1)
   assert.equal(onDisk.sessions['s-1'].config.onDenied, 'deny')
+  assert.equal(onDisk.sessions['s-1'].config.optimizeReviewRequest, false)
 
   // Persistence across instances.
   const second = new SettingsStore({ home })
@@ -103,11 +115,12 @@ try {
     id: created.id,
     name: 'Fast review v2',
     description: '',
-    config: { reviewer: { provider: 'openai', model: 'gpt-5.2', reasoningEffort: null }, onDenied: 'deny' },
+    config: { reviewer: { provider: 'openai', model: 'gpt-5.2', reasoningEffort: null }, onDenied: 'deny', optimizeReviewRequest: false },
   })
   assert.equal(updated.name, 'Fast review v2')
   assert.equal(updated.config.onDenied, 'deny')
   assert.equal((await store.findPreset(created.id)).name, 'Fast review v2')
+  assert.equal((await new SettingsStore({ home }).findPreset(created.id)).config.optimizeReviewRequest, false)
 
   await assert.rejects(() => store.savePreset({ name: '', config: {} }), /名称/)
   await assert.rejects(() => store.savePreset({ name: 'x', id: 'builtin:follow-ask', config: {} }), /内置/)
@@ -128,8 +141,21 @@ try {
   assert.equal(await store.getSession('s-1'), null)
   assert.equal(await store.clearSession('s-1'), false)
 
-  // ------------------------------------------------------ corrupt recovery
+  // ------------------------------------------------------- legacy document
   await mkdir(join(home, 'storages', 'better-approve'), { recursive: true })
+  const legacyConfig = { ...saved.config }
+  delete legacyConfig.optimizeReviewRequest
+  await writeFile(store.filePath, JSON.stringify({
+    version: 1,
+    sessions: { legacy: { config: legacyConfig, presetId: created.id } },
+    presets: [{ ...created, config: legacyConfig }],
+  }), 'utf8')
+  const legacy = new SettingsStore({ home })
+  const expectedConfig = { ...legacyConfig, optimizeReviewRequest: true }
+  assert.deepEqual((await legacy.getSession('legacy')).config, expectedConfig)
+  assert.deepEqual((await legacy.findPreset(created.id)).config, expectedConfig)
+
+  // ------------------------------------------------------ corrupt recovery
   await writeFile(store.filePath, '{ not json', 'utf8')
   const warnings = []
   const recovered = new SettingsStore({ home, onWarning: message => warnings.push(message) })

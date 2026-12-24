@@ -74,6 +74,18 @@ const dictionaries = {}
 const rpcCalls = []
 const listeners = new Set()
 let openState = false
+const legacyConfig = { reviewer: { provider: null, model: null, reasoningEffort: null }, onDenied: 'ask', cua: { appAccess: 'user', actionReview: 'off' } }
+const legacyPreset = {
+  id: 'builtin:follow-ask',
+  builtIn: true,
+  name: 'Follow session model · confirm',
+  nameKey: 'preset.builtin.followAsk.name',
+  descriptionKey: 'preset.builtin.followAsk.description',
+  config: legacyConfig,
+}
+let savedConfig = legacyConfig
+let savedPresetId = null
+let savedPresets = [legacyPreset]
 
 const mockCtx = {
   slots: {
@@ -99,23 +111,21 @@ const mockCtx = {
               preset: 'auto',
               active: true,
               approvalPolicy: 'ask',
-              config: { reviewer: { provider: null, model: null, reasoningEffort: null }, onDenied: 'ask', cua: { appAccess: 'user', actionReview: 'off' } },
-              presetId: null,
-              sessionRoute: nullRoute ? null : { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
-              presets: [
-                {
-                  id: 'builtin:follow-ask',
-                  builtIn: true,
-                  name: 'Follow session model · confirm',
-                  nameKey: 'preset.builtin.followAsk.name',
-                  descriptionKey: 'preset.builtin.followAsk.description',
-                  config: { reviewer: { provider: null, model: null, reasoningEffort: null }, onDenied: 'ask', cua: { appAccess: 'user', actionReview: 'off' } },
-                },
-              ],
+               config: savedConfig,
+               presetId: savedPresetId,
+               sessionRoute: nullRoute ? null : { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
+               presets: savedPresets,
             },
           })
         }
+        if (endpoint === 'betterApprove/savePreset') {
+          const preset = { ...args.preset, id: 'p-native-review', builtIn: false }
+          savedPresets = [legacyPreset, preset]
+          return Promise.resolve({ ok: true, value: { preset, presets: savedPresets } })
+        }
         if (endpoint === 'betterApprove/save') {
+          savedConfig = args.config
+          savedPresetId = args.presetId
           return Promise.resolve({
             ok: true,
             value: {
@@ -126,7 +136,7 @@ const mockCtx = {
               config: args.config,
               presetId: args.presetId,
               sessionRoute: nullRoute ? null : { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
-              presets: [],
+              presets: savedPresets,
             },
           })
         }
@@ -276,6 +286,8 @@ shown.props.onClick()
 await new Promise(resolve => setTimeout(resolve, 0))
 await new Promise(resolve => setTimeout(resolve, 0))
 const opened = overlayRegistration.registration.render({ t: bridge })
+const render = () => { pickers.length = 0; return overlayRegistration.registration.render({ t: bridge }) }
+const applyPreset = (id) => pickers.find(p => p.label === bridge('preset.choose')).onChange(id)
 assert.ok(opened !== null, 'the dialog renders once opened')
 assert.equal(opened.props.className, 'dba-root')
 const dialog = opened.children[1]
@@ -298,10 +310,35 @@ for (const text of ['以下设置仅对当前会话生效', '默认跟随当前�
 }
 assert.ok(findByText(opened, '暂停会话，等待用户确认'))
 assert.ok(findByText(opened, '自动拒绝并返回审查的输出给请求者'))
+assert.equal(findByText(opened, '优化审查请求'), null, 'there is no separate optimization title')
+assert.equal(findByText(opened, '只影响发送给审查模型的请求，不改变审查策略。'), null)
+const modelSection = findByText(opened, '审查模型', 'section')
+const optimizationSwitch = reviewRequestSwitch(opened)
+assert.equal(reviewRequestSwitch(modelSection), optimizationSwitch, 'the switch belongs to the reviewer model section')
+assert.equal(optimizationSwitch.props['aria-checked'], 'true', 'legacy sessions default to optimization')
+
+// Changing just this setting makes the selected preset dirty, and a custom
+// preset saves false without changing the route, denied-call policy, or CUA.
+applyPreset(legacyPreset.id)
+reviewRequestSwitch(render()).props.onClick()
+const optimizationEdited = render()
+assert.equal(reviewRequestSwitch(optimizationEdited).props['aria-checked'], 'false')
+assert.ok(findByText(optimizationEdited, bridge('preset.dirty')))
+findByExactButtonText(optimizationEdited, bridge('preset.saveAs')).props.onClick()
+findByClass(render(), 'dba-input').props.onChange({ target: { value: 'Native review' } })
+findByExactButtonText(render(), bridge('preset.save')).props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+const presetSaveCall = rpcCalls.find(call => call.endpoint === 'betterApprove/savePreset')
+assert.deepEqual(presetSaveCall.args.args.preset.config, { ...legacyConfig, optimizeReviewRequest: false })
+render()
+applyPreset(legacyPreset.id)
+assert.equal(reviewRequestSwitch(render()).props['aria-checked'], 'true', 'legacy presets default to optimization')
+applyPreset('p-native-review')
+assert.equal(reviewRequestSwitch(render()).props['aria-checked'], 'false', 'applying a custom preset restores false')
 
 // The explicit-model branch renders the provider/model pickers; following the
 // Session model restores the note.
-const customOption = findByText(opened, '指定模型', 'button')
+const customOption = findByText(render(), '指定模型', 'button')
 assert.ok(customOption !== null, 'the explicit-model option is rendered')
 customOption.props.onClick()
 await new Promise(resolve => setTimeout(resolve, 0))
@@ -309,6 +346,7 @@ await new Promise(resolve => setTimeout(resolve, 0))
 const explicit = overlayRegistration.registration.render({ t: bridge })
 assert.ok(findByText(explicit, '选择提供方') !== null, 'the provider picker renders')
 assert.ok(findByText(explicit, '选择模型') !== null, 'the model picker renders')
+assert.equal(reviewRequestSwitch(explicit).props['aria-checked'], 'false', 'switching model modes preserves the optimization choice')
 const followOption = findByText(explicit, '跟随当前会话模型', 'button')
 followOption.props.onClick()
 const followed = overlayRegistration.registration.render({ t: bridge })
@@ -336,6 +374,7 @@ await new Promise(resolve => setTimeout(resolve, 0))
 const saveCall = rpcCalls.find(call => call.endpoint === 'betterApprove/save')
 assert.ok(saveCall !== undefined, 'save reached the Host')
 assert.equal(saveCall.args.args.config.onDenied, 'deny')
+assert.equal(saveCall.args.args.config.optimizeReviewRequest, false)
 assert.deepEqual(saveCall.args.args.config.cua, { appAccess: 'auto', actionReview: 'auto' })
 assert.equal(saveCall.args.args.sessionId, 's-1')
 assert.equal(overlayRegistration.registration.render({ t: bridge }), null, 'the dialog closes after saving')
@@ -352,8 +391,11 @@ assert.ok(findByText(savedChip, '直接拒绝') !== null, 'the control shows the
 nullRoute = true
 savedChip.props.onClick()
 await new Promise(resolve => setTimeout(resolve, 0))
-const render = () => { pickers.length = 0; return overlayRegistration.registration.render({ t: bridge }) }
 let fresh = render()
+assert.equal(reviewRequestSwitch(fresh).props['aria-checked'], 'false', 'reopening restores the saved session choice')
+reviewRequestSwitch(fresh).props.onClick()
+fresh = render()
+assert.equal(reviewRequestSwitch(fresh).props['aria-checked'], 'true')
 findByText(fresh, '指定模型', 'button').props.onClick()
 fresh = render()
 assert.ok(findByText(fresh, '选择提供方'))
@@ -373,7 +415,9 @@ assert.equal(pickers.find(p => p.label === bridge('effort.label')).disabled, fal
 pickers.find(p => p.label === bridge('effort.label')).onChange('high')
 findByExactButtonText(render(), '保存').props.onClick()
 await new Promise(resolve => setTimeout(resolve, 0))
-assert.deepEqual(rpcCalls.filter(c => c.endpoint === 'betterApprove/save').at(-1).args.args.config.reviewer, { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' })
+const latestConfig = rpcCalls.filter(c => c.endpoint === 'betterApprove/save').at(-1).args.args.config
+assert.deepEqual(latestConfig.reviewer, { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' })
+assert.equal(latestConfig.optimizeReviewRequest, true)
 console.log('client-smoke.mjs: ok')
 
 /** Depth-first walk over the element shim tree. */
@@ -399,6 +443,19 @@ function findByClass(node, className) {
     if (candidate.props && candidate.props.className === className) found = candidate
   })
   return found
+}
+
+function reviewRequestSwitch(node) {
+  const switches = []
+  walk(node, candidate => {
+    if (candidate.props?.role === 'switch') switches.push(candidate)
+  })
+  assert.equal(switches.length, 1, 'exactly one switch replaces the optimization choices')
+  const [toggle] = switches
+  assert.equal(toggle.type, 'button')
+  assert.equal(toggle.props.type, 'button')
+  assert.equal(textOf(toggle), '按审查模型的上下文窗口优化请求内容')
+  return toggle
 }
 
 function findByText(node, text, tag) {

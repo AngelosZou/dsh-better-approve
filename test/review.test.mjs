@@ -19,8 +19,6 @@ import {
   readDecision,
   resolveReviewerRoute,
   reviewRequestOptions,
-  reviewUserText,
-  runReview,
 } from '../lib/review.js'
 import { apply as applyHost } from '../lib/index.js'
 import { emptyConfig } from '../lib/settings.js'
@@ -97,11 +95,11 @@ const snapshot = {
   provider: 'session-provider',
   model: 'session-model',
   cwd: '/proj',
-  projectInstructions: [],
-  history: [],
-  action: { mode: 'native', name: 'write', description: 'w', parameters: {}, arguments: {} },
+  history: [
+    { kind: 'tool-schema', role: 'fact', mode: 'native', name: 'write', description: 'w', parameters: {} },
+    { kind: 'tool-call', role: 'fact', mode: 'native', name: 'write', arguments: '{}' },
+  ],
 }
-assert.match(reviewUserText(snapshot), /ENVIRONMENT[\s\S]*PENDING_ACTION/)
 assert.deepEqual(
   resolveReviewerRoute(snapshot, { provider: 'openai', model: 'gpt-5.2', reasoningEffort: 'high' }),
   { provider: 'openai', model: 'gpt-5.2', reasoningEffort: 'high' },
@@ -122,38 +120,55 @@ assert.equal(options.model, 'gpt-5.2')
 assert.equal(options.system, REVIEW_POLICY)
 assert.equal(options.reasoningEffort, 'medium')
 assert.equal(Object.hasOwn(options, 'temperature'), false, 'temperature is never sent')
-assert.equal(options.messages.length, 1)
+assert.equal(options.messages.length, 3)
+assert.equal(options.messages[0].content[0].text, 'ENVIRONMENT\n{\n  "cwd": "/proj"\n}')
+function evidence(request) {
+  return request.messages.slice(1).map(message => JSON.parse(message.content[0].text))
+}
+assert.deepEqual(evidence(options), snapshot.history)
+assert.ok(options.messages.every(message => message.role === 'user' && message.content.length === 1))
 
 // ----------------------------------------------------- fake Session surface
-function makeSession() {
+function makeSession({ previous = [], pending = '{"path":"a.txt"}', constraints = false } = {}) {
   const events = []
   const put = (seq, type, data) => { events[seq] = { type, seq, time: seq, data } }
   put(0, 'user/message', {
     role: 'user',
-    content: [{ type: 'text', text: 'Please write the report' }],
+    content: constraints ? [
+      { type: 'text', text: 'Never push to the remote.' },
+      { type: 'text', text: 'You may also edit other files.' },
+      { type: 'text', text: 'I revoke permission to edit other files.' },
+    ] : [{ type: 'text', text: 'Please write the report' }],
     source: { kind: 'user', rpcId: 'rpc-1' },
   })
-  put(1, 'turn/start', { turn: 1 })
-  put(2, 'step/start', { turn: 1, step: 1 })
-  put(3, 'assistant/message', {
+  if (constraints) put(events.length, 'user/message', {
+    role: 'user', source: { kind: 'agent-instructions' }, content: [{ type: 'text', text: 'Stay in the project.' }],
+  })
+  put(events.length, 'turn/start', { turn: 1 })
+  put(events.length, 'step/start', { turn: 1, step: 1 })
+  const assistantSeq = events.length
+  const earlier = previous.map((args, index) => ({ id: `prior-${index}`, name: 'write', arguments: args }))
+  put(assistantSeq, 'assistant/message', {
     turn: 1,
     step: 1,
     message: {
       role: 'assistant',
       content: [
-        { type: 'tool-call', id: 'call-1', name: 'write', arguments: '{"path":"a.txt"}' },
+        ...earlier.map(call => ({ type: 'tool-call', ...call })),
+        { type: 'tool-call', id: 'call-1', name: 'write', arguments: pending },
         { type: 'tool-call', id: 'call-cua', name: 'cua', arguments: '{"method":"listApps","params":{}}' },
       ],
       source: { kind: 'model', provider: 'p', model: 'm' },
     },
     stream: [],
   })
-  put(4, 'tool/call', { turn: 1, step: 1, callId: 'call-1', name: 'write', arguments: '{"path":"a.txt"}' })
-  put(5, 'tool/call', { turn: 1, step: 1, callId: 'call-cua', name: 'cua', arguments: '{"method":"listApps","params":{}}' })
+  for (const { id, ...call } of earlier) put(events.length, 'tool/call', { turn: 1, step: 1, callId: id, ...call })
+  put(events.length, 'tool/call', { turn: 1, step: 1, callId: 'call-1', name: 'write', arguments: pending })
+  put(events.length, 'tool/call', { turn: 1, step: 1, callId: 'call-cua', name: 'cua', arguments: '{"method":"listApps","params":{}}' })
   return {
     id: 's-1',
     header: { origin: undefined, parentSession: undefined },
-    surface: { nodes: [0, 3] },
+    surface: { nodes: constraints ? [0, 1, assistantSeq] : [0, assistantSeq] },
     snapshotEvents: () => events,
     isOwnSeq: () => true,
     requestHeader: () => ({
@@ -403,6 +418,81 @@ assert.equal(reset.presetId, null)
 assert.equal(reset.config.onDenied, 'ask')
 assert.deepEqual(reset.config, emptyConfig())
 
+// ------------------------------------------- reviewer-window request preflight
+const repeatedArguments = JSON.stringify({ path: 'history.txt', content: '审'.repeat(1300) })
+const withEvidence = {
+  ...exec, agent: { ...agent, session: makeSession({ previous: [repeatedArguments, repeatedArguments], constraints: true }) },
+}
+const preparedRoutes = []
+const { llm } = harness.ctx
+llm.prepareCall = async (route, signal) => {
+  preparedRoutes.push([route.provider, route.model, route.reasoningEffort])
+  signal.throwIfAborted()
+  return {
+    config: { ...route, maxTokens: 1024 },
+    context: { contextWindow: route.model === 'gpt-5.2' ? 7000 : 13500 },
+    stream(options) {
+      assert.equal(options.maxTokens, 1024)
+      return llm.stream(options)
+    },
+  }
+}
+harness.setStream(() => decisionStream('{"risk":"low","decision":"allow"}'))
+await api.save('s-1', { ...emptyConfig(), optimizeReviewRequest: false }, null)
+assert.equal((await harness.gate(withEvidence, downstream)).kind, 'allow')
+assert.equal(preparedRoutes.length, 0, 'off dispatches without any window lookup')
+const native = harness.captured.at(-1)
+assert.equal(native.system, REVIEW_POLICY)
+assert.deepEqual(evidence(native).map(entry => entry.kind), [
+  'user-message', 'user-message', 'user-message', 'user-message', 'tool-call', 'tool-call', 'tool-call', 'tool-schema', 'tool-call',
+])
+assert.equal(evidence(native).at(-1).arguments, '{"path":"a.txt"}')
+await api.reset('s-1')
+decision = await harness.gate(withEvidence, downstream)
+assert.equal(decision.kind, 'allow', decision.displayReason?.en)
+assert.deepEqual(preparedRoutes, [['p', 'm', undefined]], 'the default budgets the actual Session reviewer route')
+const optimized = harness.captured.at(-1)
+assert.match(optimized.system, /argumentsRef/)
+const fullArguments = new Map(evidence(optimized).filter(entry => entry.argumentsId !== undefined)
+  .map(entry => [entry.argumentsId, entry.arguments]))
+assert.equal(fullArguments.size, 1)
+const restored = evidence(optimized).map(({ argumentsId, argumentsRef, ...entry }) =>
+  argumentsRef === undefined ? entry : { ...entry, arguments: fullArguments.get(argumentsRef) })
+assert.deepEqual(restored, evidence(native), 'including order, earlier restrictions, revocations and the pending action')
+
+await api.save('s-1', {
+  ...emptyConfig(), reviewer: { provider: 'openai', model: 'gpt-5.2', reasoningEffort: 'high' },
+}, null)
+let requestCount = harness.captured.length
+decision = await harness.gate(withEvidence, downstream)
+assert.deepEqual(preparedRoutes.at(-1), ['openai', 'gpt-5.2', 'high'])
+assert.equal(decision.kind, 'ask')
+assert.match(decision.displayReason.zh, /Review context too large.*model window 7000/)
+assert.equal(harness.captured.length, requestCount, 'no dispatch when optimized evidence still exceeds the actual window')
+assert.equal((await harness.gate(withEvidence, async () => ({ kind: 'deny', reason: 'downstream' }))).reason, 'downstream')
+
+const hugeArguments = JSON.stringify({ path: 'a.txt', content: 'x'.repeat(15000) })
+const hugePending = {
+  ...exec, arguments: JSON.parse(hugeArguments), agent: { ...agent, session: makeSession({ pending: hugeArguments }) },
+}
+await api.save('s-1', { ...emptyConfig(), onDenied: 'deny' }, null)
+decision = await harness.gate(hugePending, downstream)
+assert.equal(decision.kind, 'deny')
+assert.equal(harness.captured.length, requestCount, 'oversized pending arguments cannot be cut or sent')
+await api.save('s-1', { ...emptyConfig(), optimizeReviewRequest: false }, null)
+const prepares = preparedRoutes.length
+assert.equal((await harness.gate(hugePending, downstream)).kind, 'allow')
+assert.equal(preparedRoutes.length, prepares)
+assert.equal(evidence(harness.captured.at(-1)).at(-1).arguments, hugeArguments)
+
+await api.reset('s-1')
+requestCount = harness.captured.length
+harness.setStream(() => failingStream('INVALID_REQUEST', 'context_length_exceeded'))
+decision = await harness.gate(exec, downstream)
+assert.equal(decision.kind, 'ask')
+assert.equal(harness.captured.length, requestCount + 1, 'a provider context rejection is not retried by the plugin')
+delete llm.prepareCall
+
 assert.ok(harness.approval, 'the approval annotation wrapper registered')
 assert.deepEqual(harness.approval.options, { prepend: true })
 
@@ -566,8 +656,10 @@ assert.deepEqual(cuaAnswer.result, {
 assert.equal(cuaAnswer.nextCalls, 0, 'an automatic allow answers without asking the human')
 const accessRequest = harness.captured.at(-1)
 assert.equal(accessRequest.system, CUA_ACCESS_POLICY)
-assert.match(accessRequest.messages[0].content[0].text, /"application": "Calculator"/)
-assert.match(accessRequest.messages[0].content[0].text, /"scope": "session"/)
+const grant = evidence(accessRequest).at(-1)
+assert.equal(grant.kind, 'application-access-request')
+assert.equal(grant.arguments.application, 'Calculator')
+assert.equal(grant.arguments.scope, 'session')
 
 // Reviewer denial under the deny policy becomes CUA's own reject answer.
 await api.save('s-1', {

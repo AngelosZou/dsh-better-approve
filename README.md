@@ -23,6 +23,8 @@ features include:
 
 - **Custom reviewer model**: choose the provider, model, and reasoning effort
   used for review. The options come from the models already configured in DSH.
+- **Optimize review requests**: preflight the request against
+  the selected reviewer's context window using a conservative estimate. If the content exceeds the context limit, redundant parts will be trimmed.
 - **Automatic rejection**: choose how a failed review is reported. Native Auto
   review asks the user for a second manual review after a denial, which pauses
   the Session; without human intervention, this blocks long-running agent

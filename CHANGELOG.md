@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.1] — 2026-12-24
+
+### Added
+- Optimize review request for small context window.
+
 ## [0.2.0] — 2026-12-14
 
 ### Added
