@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- dsh-go native settings panel (composer capsule, + panel entry, and plugin panel) using the same `betterApprove` service.
+
 ## [0.2.1] — 2026-12-24
 
 ### Added

@@ -73,6 +73,17 @@ install it.
 7. To reuse the settings, click Save as preset; other Sessions can then select
    it from the Presets dropdown.
 
+### dsh-go native panel
+
+The package also carries a `dshGo` manifest. On the dsh-go phone app it adds a
+native **Auto review** settings panel, reachable from the **Review settings**
+capsule above the composer, from **Plugins** in Session details, and from the
+**Auto review** entry in the composer's **+** panel. The panel calls the same
+`betterApprove` service and edits the same settings file, so no extra package
+is needed. The Web half is unchanged and ignores the `dshGo` field. If the
+plugin is installed while the engine is already running, restart the engine
+once from the app's Engine page to load the native panel.
+
 ## Security
 
 - **Only use trusted providers for model review. A malicious provider

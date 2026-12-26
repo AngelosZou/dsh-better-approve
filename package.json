@@ -71,12 +71,62 @@
     "dsh": ">=0.2.1-rc.2 <0.4.0"
   },
   "scripts": {
-    "test": "node test/manifest.test.mjs && node test/settings.test.mjs && node test/review.test.mjs && node test/client-smoke.mjs",
+    "test": "node test/manifest.test.mjs && node test/settings.test.mjs && node test/review.test.mjs && node test/client-smoke.mjs && node test/dshgo.test.mjs",
     "test:manifest": "node test/manifest.test.mjs",
     "test:settings": "node test/settings.test.mjs",
     "test:review": "node test/review.test.mjs",
     "test:client": "node test/client-smoke.mjs",
+    "test:dshgo": "node test/dshgo.test.mjs",
     "pack:check": "npm pack --dry-run",
     "prepublishOnly": "npm test"
+  },
+  "dshGo": {
+    "v": 1,
+    "title": {
+      "zh": "自动审查设置",
+      "en": "Auto review"
+    },
+    "icon": "settings",
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "review-settings",
+          "label": {
+            "zh": "审查设置",
+            "en": "Review"
+          },
+          "icon": "settings",
+          "effect": {
+            "type": "open",
+            "page": "panel:review"
+          }
+        }
+      ],
+      "panels": [
+        {
+          "id": "review",
+          "title": {
+            "zh": "自动审查",
+            "en": "Auto review"
+          },
+          "icon": "settings",
+          "placement": [
+            "session.tab",
+            "chat.panel"
+          ]
+        }
+      ],
+      "composer.tools": [
+        {
+          "id": "open-review",
+          "label": {
+            "zh": "自动审查",
+            "en": "Review"
+          },
+          "icon": "settings",
+          "panel": "review"
+        }
+      ]
+    }
   }
 }
