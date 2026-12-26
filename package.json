@@ -83,8 +83,8 @@
   "dshGo": {
     "v": 1,
     "title": {
-      "zh": "自动审查设置",
-      "en": "Auto review"
+      "zh": "增强自动审查",
+      "en": "Enhanced Auto Review"
     },
     "icon": "settings",
     "contributes": {
